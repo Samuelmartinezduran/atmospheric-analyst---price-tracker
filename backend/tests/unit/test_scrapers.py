@@ -84,6 +84,20 @@ class TestAmazon:
 class TestPcComponentes:
     scraper = PcComponentesScraper()
 
+    @pytest.mark.parametrize("title", ["Un momento…", "Just a moment..."])
+    def test_challenge_page_is_reported_as_blocked(self, title: str) -> None:
+        html = f"<html><head><title>{title}</title></head><body><h1>www.pccomponentes.com</h1></body></html>"
+        with pytest.raises(BlockedError, match="verificación"):
+            self.scraper.parse_from_html(html)
+
+    def test_product_named_like_the_challenge_is_not_blocked(self) -> None:
+        offer = {"@type": "Product", "offers": {"@type": "Offer", "price": "19.99"}}
+        html = (
+            "<html><head><title>Taza Un momento | PcComponentes</title>"
+            f'<script type="application/ld+json">{json.dumps(offer)}</script></head><body></body></html>'
+        )
+        assert self.scraper.parse_from_html(html).price == Decimal("19.99")
+
     def product(self, offers) -> dict:
         return {"@context": "https://schema.org", "@type": "Product", "name": "ASUS Dual RTX 5070", "offers": offers}
 

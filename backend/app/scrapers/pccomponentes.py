@@ -2,11 +2,13 @@ from decimal import Decimal
 
 from bs4 import BeautifulSoup
 
-from app.scrapers.base import BaseStoreScraper, ScraperError, ScrapeResult
+from app.scrapers.base import BaseStoreScraper, BlockedError, ScraperError, ScrapeResult
 from app.scrapers.prices import PriceFormat, try_parse_price
 from app.scrapers.urls import PCCOMPONENTES
 
 OUT_OF_STOCK_AVAILABILITY = ("outofstock", "soldout", "discontinued")
+# Título de la página de verificación que Cloudflare pone delante de la tienda.
+CHALLENGE_TITLES = ("un momento", "just a moment")
 
 
 class PcComponentesScraper(BaseStoreScraper):
@@ -70,9 +72,19 @@ class PcComponentesScraper(BaseStoreScraper):
                     return price
         return None
 
+    @staticmethod
+    def _is_challenge(soup: BeautifulSoup) -> bool:
+        title = soup.title.get_text(strip=True).lower() if soup.title else ""
+        return title.startswith(CHALLENGE_TITLES)
+
     def parse_from_html(self, html: str) -> ScrapeResult:
+        soup = BeautifulSoup(html, "html.parser")
+        if self._is_challenge(soup):
+            raise BlockedError(
+                "PCComponentes ha pedido una verificación antes de mostrar el producto. "
+                "Se reintentará en la próxima ronda."
+            )
         try:
-            soup = BeautifulSoup(html, "html.parser")
             title = self._extract_title(soup)
             image_url = self._extract_image_url(soup)
             price, in_stock = self._from_json_ld(soup)

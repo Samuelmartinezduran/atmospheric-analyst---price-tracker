@@ -60,5 +60,5 @@ La documentación interactiva de la API está en <http://localhost:8001/api/docs
 - **Lee bien los precios.** Cada scraper indica si el texto viene de datos estructurados (`1099.95`) o de la página en español (`1.099,95 €`), y lo ambiguo se rechaza en lugar de adivinarse.
 - **No abre cualquier URL.** Solo dominios exactos de las tiendas, sin puertos ni credenciales, y comprueba adónde redirige la página.
 - **No repite avisos.** Avisa cuando el precio cruza tu objetivo hacia abajo, no en cada comprobación, y un bloqueo puntual de Amazon no genera un email repetido.
-- **Amazon pide captcha a veces.** La app lo detecta, lo registra como error y reintenta en la siguiente ronda. Si se vuelve constante, admite un proxy (`SCRAPER_PROXY_SERVER`).
+- **Las tiendas piden verificación a veces** (captcha en Amazon, «Un momento…» en PCComponentes). La app lo detecta, lo registra como error y reintenta en la siguiente ronda. Si se vuelve constante, admite un proxy (`SCRAPER_PROXY_SERVER`).
 - **Es para uso personal.** Scrapear Amazon va contra sus condiciones de uso; un servicio público debería usar su API oficial de productos.
