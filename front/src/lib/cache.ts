@@ -24,6 +24,19 @@ const inflight = new Map<string, Promise<unknown>>();
 const listeners = new Map<string, Set<() => void>>();
 /** Última función usada para cada clave: permite revalidar lo que está en pantalla al invalidar. */
 const fetchers = new Map<string, () => Promise<unknown>>();
+/**
+ * Versión de cada clave: `mutate` e `invalidate` la suben, y la respuesta de una petición que
+ * salió antes se descarta. Sin esto, un GET lanzado antes de guardar un cambio volvía a pintar
+ * el dato viejo (y lo daba por fresco).
+ */
+const versions = new Map<string, number>();
+/** Sube al cerrar sesión: nada de lo que estaba en vuelo puede volver a escribir en la caché. */
+let generation = 0;
+
+function bump(key: string): void {
+  versions.set(key, (versions.get(key) ?? 0) + 1);
+  inflight.delete(key);
+}
 
 function emit(key: string) {
   listeners.get(key)?.forEach((listener) => listener());
@@ -54,18 +67,32 @@ export function revalidate<T>(key: string, fetcher: () => Promise<T>): Promise<T
   fetchers.set(key, fetcher);
   const running = inflight.get(key) as Promise<T> | undefined;
   if (running) return running;
+  return start(key, fetcher);
+}
+
+function start<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
+  const version = versions.get(key) ?? 0;
+  const startedIn = generation;
   setState(key, {loading: true});
-  const promise = fetcher()
+  const settle = (patch: Partial<ResourceState<unknown>>) => {
+    if (startedIn !== generation) return; // se cerró la sesión mientras tanto
+    if ((versions.get(key) ?? 0) !== version) {
+      // Respuesta de antes de un cambio: no vale. Si no hay otra en camino, deja de cargar.
+      if (!inflight.has(key)) setState(key, {loading: false});
+      return;
+    }
+    setState(key, patch);
+  };
+  const promise: Promise<T> = fetcher()
     .then((data) => {
-      setState(key, {data, error: undefined, loading: false, updatedAt: Date.now()});
+      if (inflight.get(key) === promise) inflight.delete(key);
+      settle({data, error: undefined, loading: false, updatedAt: Date.now()});
       return data;
     })
     .catch((error: unknown) => {
-      setState(key, {error, loading: false});
+      if (inflight.get(key) === promise) inflight.delete(key);
+      settle({error, loading: false});
       throw error;
-    })
-    .finally(() => {
-      inflight.delete(key);
     });
   inflight.set(key, promise);
   return promise;
@@ -75,7 +102,8 @@ export function revalidate<T>(key: string, fetcher: () => Promise<T>): Promise<T
 export function mutate<T>(key: string, update: T | ((current: T | undefined) => T | undefined)): void {
   const current = getResource<T>(key).data;
   const next = typeof update === 'function' ? (update as (c: T | undefined) => T | undefined)(current) : update;
-  setState(key, {data: next, error: undefined, updatedAt: Date.now()});
+  bump(key);
+  setState(key, {data: next, error: undefined, loading: false, updatedAt: Date.now()});
 }
 
 /**
@@ -87,8 +115,11 @@ export function invalidate(...prefixes: string[]): void {
     if (!prefixes.some((prefix) => key === prefix || key.startsWith(`${prefix}:`))) continue;
     const state = states.get(key);
     if (state) states.set(key, {...state, updatedAt: 0});
+    // Una petición que ya estaba en vuelo salió antes del cambio: se pide otra.
+    bump(key);
     const fetcher = fetchers.get(key);
-    if (fetcher && listeners.get(key)?.size) revalidate(key, fetcher).catch(() => undefined);
+    if (fetcher && listeners.get(key)?.size) start(key, fetcher).catch(() => undefined);
+    else if (state?.loading) setState(key, {loading: false});
   }
 }
 
@@ -100,8 +131,11 @@ export function seed<T>(key: string, data: T): void {
 
 /** Borra todo (al cerrar sesión). */
 export function clearCache(): void {
+  generation += 1;
   states.clear();
   inflight.clear();
+  versions.clear();
+  fetchers.clear();
   for (const key of listeners.keys()) emit(key);
 }
 
