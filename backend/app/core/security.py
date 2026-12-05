@@ -79,6 +79,8 @@ def decode_access_token(access_token: str) -> dict[str, Any]:
         access_token,
         _jwt_secret(),
         algorithms=[JWT_ALGORITHM],
+        # Sin `exp` un token valdría para siempre; los nuestros siempre lo llevan.
+        options={"require": ["exp", "iat", "sub", "sid", "typ"]},
     )
     if payload.get("typ") != "access":
         raise jwt.InvalidTokenError("Tipo de token invalido.")

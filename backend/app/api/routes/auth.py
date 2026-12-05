@@ -61,6 +61,13 @@ router = APIRouter(prefix="/auth")
 
 
 COOKIE_SAMESITE = "lax"
+SERVER_ERROR_MESSAGE = "No se ha podido completar la operación. Inténtalo de nuevo dentro de un momento."
+
+
+def _server_error(exc: Exception) -> HTTPException:
+    """Un 500 sin detalles internos: el texto de la excepción (SQL, tablas…) va al log, no al navegador."""
+    logger.error("Error interno en /api/auth: %s", exc, exc_info=exc)
+    return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=SERVER_ERROR_MESSAGE)
 
 
 def _set_cookie(response: Response, key: str, value: str, expires_at, httponly: bool = True) -> None:
@@ -102,7 +109,7 @@ def _enforce_rate_limit(db: Session, throttle_key: str, message: str) -> None:
             # Se cuenta este intento; el que llega al tope aún pasa y se corta el siguiente.
             register_recovery_attempt(db, throttle_key)
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
     if not decision.allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -153,7 +160,7 @@ def register(
         # Respuesta idéntica a la de una cuenta nueva: no se revela qué emails están registrados.
         return AuthMessageResponse(message=message)
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
 
     if settings.email_enabled:
         _send_later(background, send_verification_email, user.email, raw_verification_token)
@@ -181,7 +188,7 @@ def resend_verification(
             user_agent=get_user_agent(request),
         )
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
 
     if raw_token and settings.email_enabled:
         _send_later(background, send_verification_email, payload.email, raw_token)
@@ -207,7 +214,7 @@ def verify_email_token(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
 
     return AuthMessageResponse(message="Email verificado correctamente.")
 
@@ -224,7 +231,7 @@ def login(
     try:
         throttle = check_login_rate_limit(db, throttle_key)
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
 
     if not throttle.allowed:
         raise HTTPException(
@@ -248,7 +255,7 @@ def login(
         try:
             updated_throttle = register_login_failure(db, throttle_key)
         except RuntimeError as exc:
-            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+            raise _server_error(exc) from exc
 
         if not updated_throttle.allowed:
             raise HTTPException(
@@ -260,7 +267,7 @@ def login(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Email o contraseña incorrectos."
         ) from None
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
 
     try:
         clear_login_failures(db, throttle_key)
@@ -302,7 +309,7 @@ def refresh_login(
         _clear_auth_cookies(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
 
     _set_auth_cookies(
         response=response,
@@ -330,7 +337,7 @@ def logout(
             user_agent=get_user_agent(request),
         )
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
 
     _clear_auth_cookies(response)
     return AuthMessageResponse(message="Sesión cerrada.")
@@ -345,7 +352,7 @@ def get_my_sessions(
     try:
         active_sessions = list_user_sessions(db, user_id=user.id, include_revoked=False)
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
 
     return UserSessionListResponse(
         sessions=[
@@ -379,7 +386,7 @@ def revoke_other_sessions(
             user_agent=get_user_agent(request),
         )
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
 
     return RevokeOtherSessionsResponse(
         message="Sesiones remotas cerradas correctamente.",
@@ -406,6 +413,19 @@ def change_my_password(
     current_session: CurrentSession,
     db: Session = Depends(get_db_session),
 ) -> AuthMessageResponse:
+    # Con una sesión robada (15 min de acceso) se podía probar la contraseña actual sin límite.
+    # Se cuentan solo los fallos, por cuenta y no por IP.
+    throttle_key = build_email_action_throttle_key("cuenta", user.email, "change_password")
+    try:
+        throttle = check_recovery_rate_limit(db, throttle_key)
+    except RuntimeError as exc:
+        raise _server_error(exc) from exc
+    if not throttle.allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Demasiados intentos con la contraseña actual. Espera unos minutos.",
+            headers={"Retry-After": str(throttle.retry_after_seconds)},
+        )
     try:
         change_password(
             db,
@@ -417,9 +437,13 @@ def change_my_password(
             user_agent=get_user_agent(request),
         )
     except ValueError as exc:
+        try:
+            register_recovery_attempt(db, throttle_key)
+        except RuntimeError as throttle_exc:
+            raise _server_error(throttle_exc) from throttle_exc
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
 
     return AuthMessageResponse(message="Contraseña actualizada.")
 
@@ -445,7 +469,7 @@ def forgot_password(
             user_agent=get_user_agent(request),
         )
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
 
     if raw_token and settings.email_enabled:
         _send_later(background, send_password_reset_email, payload.email, raw_token)
@@ -473,6 +497,6 @@ def reset_password(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+        raise _server_error(exc) from exc
 
     return AuthMessageResponse(message="Contraseña cambiada. Ya puedes entrar con la nueva.")

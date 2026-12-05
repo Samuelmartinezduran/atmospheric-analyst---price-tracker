@@ -365,7 +365,8 @@ def list_user_sessions(
     try:
         statement = select(UserSession).where(UserSession.user_id == user_id)
         if not include_revoked:
-            statement = statement.where(UserSession.revoked_at.is_(None))
+            # Las caducadas tampoco sirven ya para entrar: no se enseñan como «abiertas».
+            statement = statement.where(UserSession.revoked_at.is_(None), UserSession.expires_at > _utcnow())
 
         statement = statement.order_by(UserSession.created_at.desc(), UserSession.id.desc())
         return list(session.scalars(statement).all())
