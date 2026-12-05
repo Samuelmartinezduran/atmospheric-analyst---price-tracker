@@ -91,7 +91,10 @@ export function setSessionExpiredHandler(handler: SessionExpiredHandler | null):
 
 // --- Renovación única ------------------------------------------------------
 
-let refreshInFlight: Promise<boolean> | null = null;
+/** `expired`: el servidor dice que no hay sesión (401). `failed`: red caída o error del servidor. */
+type RefreshOutcome = {kind: 'ok' | 'expired'} | {kind: 'failed'; status: number};
+
+let refreshInFlight: Promise<RefreshOutcome> | null = null;
 
 function buildHeaders(method: string, hasBody: boolean, extra?: HeadersInit): Headers {
   const headers = new Headers(extra);
@@ -108,18 +111,23 @@ function buildHeaders(method: string, hasBody: boolean, extra?: HeadersInit): He
  * Renueva la sesión. Si ya hay una renovación en marcha, devuelve la misma promesa:
  * diez peticiones que reciben 401 a la vez provocan una sola llamada a /refresh.
  */
-export function refreshSession(): Promise<boolean> {
+export async function refreshSession(): Promise<boolean> {
+  return (await renew()).kind === 'ok';
+}
+
+function renew(): Promise<RefreshOutcome> {
   if (!refreshInFlight) {
-    refreshInFlight = (async () => {
+    refreshInFlight = (async (): Promise<RefreshOutcome> => {
       try {
         const response = await fetch(REFRESH_PATH, {
           method: 'POST',
           credentials: 'include',
           headers: buildHeaders('POST', false),
         });
-        return response.ok;
+        if (response.ok) return {kind: 'ok'};
+        return response.status === 401 ? {kind: 'expired'} : {kind: 'failed', status: response.status};
       } catch {
-        return false;
+        return {kind: 'failed', status: 0};
       } finally {
         refreshInFlight = null;
       }
@@ -182,11 +190,19 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   let response = await send(path, options);
 
   if (response.status === 401 && useAuth) {
-    const refreshed = await refreshSession();
-    if (refreshed) {
+    const csrfBefore = readCookie(CSRF_COOKIE_NAME);
+    const outcome = await renew();
+    if (outcome.kind === 'failed') {
+      // Un fallo de red o un 500 al renovar no significa que la sesión haya caducado: no se echa a nadie.
+      throw new ApiError(outcome.status, outcome.status ? messageFor(outcome.status, undefined) : NETWORK_MESSAGE);
+    }
+    // Si otra pestaña renovó a la vez con el mismo token, el servidor nos dice 401, pero sus
+    // cookies nuevas ya están en el navegador (la de CSRF cambia en cada renovación): se reintenta.
+    const renewedElsewhere = outcome.kind === 'expired' && readCookie(CSRF_COOKIE_NAME) !== csrfBefore;
+    if (outcome.kind === 'ok' || renewedElsewhere) {
       response = await send(path, options);
     }
-    if (!refreshed || response.status === 401) {
+    if (response.status === 401) {
       sessionExpiredHandler?.();
       throw new ApiError(401, SESSION_EXPIRED_MESSAGE, undefined);
     }

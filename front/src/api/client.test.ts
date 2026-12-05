@@ -169,6 +169,36 @@ describe('renovación de sesión en 401', () => {
     expect(headerOf(refresh, CSRF_HEADER_NAME)).toBe('viejo');
     expect(headerOf(retry, CSRF_HEADER_NAME)).toBe('nuevo');
   });
+
+  it('un fallo de red o un 500 al renovar no da la sesión por caducada', async () => {
+    const onExpired = vi.fn();
+    setSessionExpiredHandler(onExpired);
+    fetchMock.mockResolvedValueOnce(json(401)).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(api('/api/products')).rejects.toMatchObject({status: 0, message: NETWORK_MESSAGE});
+
+    fetchMock.mockResolvedValueOnce(json(401)).mockResolvedValueOnce(new Response('Bad Gateway', {status: 502}));
+    await expect(api('/api/products')).rejects.toMatchObject({status: 502});
+    expect(onExpired).not.toHaveBeenCalled();
+  });
+
+  it('si otra pestaña renovó a la vez, se reintenta con sus cookies en vez de echar al usuario', async () => {
+    const onExpired = vi.fn();
+    setSessionExpiredHandler(onExpired);
+    document.cookie = 'csrf_token=viejo; path=/';
+    fetchMock
+      .mockResolvedValueOnce(json(401)) // /api/products con el acceso caducado
+      .mockImplementationOnce(async () => {
+        // Nuestra renovación llegó tarde (token ya rotado: 401), pero la de la otra pestaña
+        // ya dejó sus cookies en el navegador.
+        document.cookie = 'csrf_token=de-la-otra-pestaña; path=/';
+        return json(401, {detail: 'La sesión no es válida o ha caducado.'});
+      })
+      .mockResolvedValueOnce(json(200, [{id: 1}]));
+
+    await expect(api('/api/products')).resolves.toEqual([{id: 1}]);
+    expect(fetchMock.mock.calls.map(urlOf)).toEqual(['/api/products', '/api/auth/refresh', '/api/products']);
+    expect(onExpired).not.toHaveBeenCalled();
+  });
 });
 
 describe('errores tipados', () => {

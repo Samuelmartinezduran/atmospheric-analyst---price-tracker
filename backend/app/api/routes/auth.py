@@ -306,7 +306,9 @@ def refresh_login(
             user_agent=get_user_agent(request),
         )
     except ValueError as exc:
-        _clear_auth_cookies(response)
+        # Sin borrar cookies: si otra pestaña acaba de renovar con el mismo token, ya tiene las
+        # nuevas y borrarlas cerraría la sesión en todas. (Además, al lanzar la excepción FastAPI
+        # descarta los cambios hechos en `response`: el borrado que había aquí nunca se aplicaba.)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise _server_error(exc) from exc
