@@ -1,29 +1,47 @@
+# Copia de seguridad de la base de datos de Lowmark (servicio `db` de docker-compose.yml).
+#
+#   .\scripts\db-backup.ps1                  # guarda backups\tracker-AAAAMMDD-HHMMSS.dump
+#   .\scripts\db-backup.ps1 -OutputDir D:\copias
+#
+# Se ejecuta desde la carpeta del proyecto, con el stack en marcha. Usa el formato propio de
+# pg_dump (-Fc): se genera dentro del contenedor y se copia tal cual, sin pasar por la
+# redirección de PowerShell (que en Windows PowerShell 5.1 guardaba el volcado en UTF-16).
 param(
-    [string]$OutputDir = ".\backups",
-    [switch]$IncludeN8nDb
+    [string]$OutputDir = ".\backups"
 )
 
+$ErrorActionPreference = "Stop"
+
+function Get-EnvValue([string]$Name, [string]$Default) {
+    if (Test-Path ".env") {
+        $line = Get-Content ".env" | Where-Object { $_ -match "^\s*$Name\s*=" } | Select-Object -Last 1
+        if ($line) {
+            $value = ($line -split "=", 2)[1].Trim()
+            if ($value) { return $value }
+        }
+    }
+    return $Default
+}
+
+$pgUser = Get-EnvValue "POSTGRES_USER" "tracker"
+$dbName = Get-EnvValue "POSTGRES_DB" "tracker"
 $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
-$pgUser = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { "admin" }
-$appDbName = if ($env:APP_DB_NAME) { $env:APP_DB_NAME } else { "pricetracker" }
-$n8nDbName = if ($env:N8N_DB_NAME) { $env:N8N_DB_NAME } else { "n8n" }
+$fileName = "$dbName-$timestamp.dump"
+$inside = "/tmp/$fileName"
 
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+$target = Join-Path $OutputDir $fileName
 
-$appBackupPath = Join-Path $OutputDir "$appDbName-$timestamp.sql"
-Write-Host "Generando backup de $appDbName en $appBackupPath ..."
-docker compose exec -T postgres pg_dump -U $pgUser -d $appDbName > $appBackupPath
-if ($LASTEXITCODE -ne 0) {
-    throw "No se pudo generar el backup de $appDbName."
-}
+Write-Host "Copiando la base de datos $dbName en $target ..."
+docker compose exec -T db pg_dump -U $pgUser -d $dbName -Fc -f $inside
+if ($LASTEXITCODE -ne 0) { throw "pg_dump ha fallado. ¿Está el stack en marcha (docker compose ps)?" }
 
-if ($IncludeN8nDb) {
-    $n8nBackupPath = Join-Path $OutputDir "$n8nDbName-$timestamp.sql"
-    Write-Host "Generando backup de $n8nDbName en $n8nBackupPath ..."
-    docker compose exec -T postgres pg_dump -U $pgUser -d $n8nDbName > $n8nBackupPath
-    if ($LASTEXITCODE -ne 0) {
-        throw "No se pudo generar el backup de $n8nDbName."
-    }
-}
+docker compose cp "db:$inside" $target
+if ($LASTEXITCODE -ne 0) { throw "No se pudo copiar la copia fuera del contenedor." }
+docker compose exec -T db rm -f $inside | Out-Null
 
-Write-Host "Backup completado."
+$size = [math]::Round((Get-Item $target).Length / 1KB, 1)
+Write-Host "Copia guardada en $target ($size KB)."
+Write-Host "Para restaurarla (sustituye los datos actuales):"
+Write-Host "  docker compose cp $target db:/tmp/restaurar.dump"
+Write-Host "  docker compose exec -T db pg_restore -U $pgUser -d $dbName --clean --if-exists /tmp/restaurar.dump"
