@@ -109,8 +109,12 @@ def send_price_alert_email(
     product_url: str,
     triggered_price: Decimal,
     desired_price: Decimal,
+    product_id: int | None = None,
 ) -> None:
     title = _single_line(product_title, 120)
+    base = settings.public_base_url.rstrip("/")
+    # La ficha del producto, con su gráfica; antes enlazaba a la portada del panel.
+    history_url = f"{base}/producto?id={product_id}" if product_id is not None else f"{base}/"
     send_email(
         to_email,
         f"Bajada de precio: {title} a {format_eur(triggered_price)}",
@@ -119,6 +123,6 @@ def send_price_alert_email(
         f"Precio actual: {format_eur(triggered_price)}\n"
         f"Tu objetivo: {format_eur(desired_price)}\n\n"
         f"Comprar: {product_url}\n"
-        f"Ver el historial: {settings.public_base_url.rstrip('/')}/\n\n"
+        f"Ver el historial: {history_url}\n\n"
         "Te volveremos a avisar si el precio sube por encima de tu objetivo y vuelve a bajar.\n",
     )

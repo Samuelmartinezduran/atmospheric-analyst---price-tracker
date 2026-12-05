@@ -106,3 +106,18 @@ def test_retry_delay_grows_and_is_capped() -> None:
 )
 def test_format_eur(value, text) -> None:
     assert format_eur(value) == text
+
+
+def test_alert_email_links_to_the_product_page(session, pending_alert, email_on, monkeypatch) -> None:
+    from app.services import email_service
+
+    mails = []
+    monkeypatch.setattr(email_service, "send_email", lambda to, subject, body: mails.append((to, subject, body)))
+    monkeypatch.setattr(email_service.settings, "public_base_url", "https://lowmark.test/")
+
+    alert_service.deliver_pending_alerts(session, now=NOW)
+
+    ((to, subject, body),) = mails
+    assert to == pending_alert.email_to
+    assert "\n" not in subject and "2.499,00 €" in subject
+    assert f"https://lowmark.test/producto?id={pending_alert.product_id}" in body

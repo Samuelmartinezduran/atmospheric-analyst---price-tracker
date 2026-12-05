@@ -90,6 +90,7 @@ def deliver_pending_alerts(session: Session, now: datetime | None = None, limit:
                 to_email=alert.email_to,
                 product_title=(product.title if product else None) or (product.url if product else "Producto"),
                 product_url=product.url if product else "",
+                product_id=alert.product_id,
                 triggered_price=alert.triggered_price,
                 desired_price=alert.desired_price,
             )
