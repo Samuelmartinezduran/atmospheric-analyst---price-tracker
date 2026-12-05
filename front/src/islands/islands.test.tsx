@@ -67,6 +67,17 @@ describe('a dónde volver tras entrar', () => {
     expect(safeNext(null)).toBe('/');
   });
 
+  it('no se deja engañar por los caracteres que el navegador borra de una URL', () => {
+    // `/entrar?next=%2F%09%2Fevil.example` llevaba a http://evil.example.
+    for (const raw of ['/\t/evil.example', '/\n/evil.example', '/\r\n/evil.example', '/ /\t/evil.example']) {
+      const next = safeNext(raw, 'https://lowmark.test');
+      expect(new URL(next, 'https://lowmark.test').origin).toBe('https://lowmark.test');
+    }
+    expect(safeNext('/\t/evil.example', 'https://lowmark.test')).toBe('/');
+    expect(safeNext('/./entrar', 'https://lowmark.test')).toBe('/');
+    expect(safeNext('/alertas#nuevas', 'https://lowmark.test')).toBe('/alertas#nuevas');
+  });
+
   it('loginUrl lleva ?next= salvo para la portada', () => {
     expect(loginUrl('/')).toBe('/entrar');
     expect(loginUrl('/producto?id=3')).toBe('/entrar?next=%2Fproducto%3Fid%3D3');

@@ -19,12 +19,29 @@ export const ME_KEY = 'me';
 /** Cuántas páginas privadas montadas hay (0 en las de cuenta y en la 404). */
 let privateMounts = 0;
 
-/** Ruta a la que volver tras entrar: solo rutas de esta web, nunca otra de cuenta. */
-export function safeNext(raw: string | null | undefined): string {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return '/';
-  const path = raw.split(/[?#]/)[0].replace(/\/+$/, '');
-  if (['/entrar', '/registro', '/recuperar', '/restablecer', '/verificar'].includes(path)) return '/';
-  return raw;
+const ACCOUNT_PATHS = ['/entrar', '/registro', '/recuperar', '/restablecer', '/verificar'];
+
+/**
+ * Ruta a la que volver tras entrar: solo rutas de esta web, nunca otra de cuenta.
+ *
+ * Se resuelve con `URL`, como haría el navegador: este quita tabuladores y saltos de línea, así
+ * que `/<TAB>/evil.example` pasaba un filtro de texto y acababa en `//evil.example`.
+ */
+export function safeNext(raw: string | null | undefined, origin = currentOrigin()): string {
+  if (!raw || !raw.startsWith('/') || /[\u0000-\u001f\u007f\\]/.test(raw)) return '/';
+  let url: URL;
+  try {
+    url = new URL(raw, origin);
+  } catch {
+    return '/';
+  }
+  if (url.origin !== origin) return '/';
+  if (ACCOUNT_PATHS.includes(url.pathname.replace(/\/+$/, ''))) return '/';
+  return url.pathname + url.search + url.hash;
+}
+
+function currentOrigin(): string {
+  return typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
 }
 
 export function loginUrl(from: string): string {
