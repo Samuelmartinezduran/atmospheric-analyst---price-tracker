@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import PriceHistory, Product, User
@@ -44,14 +45,18 @@ def upsert_product(session: Session, url: str, desired_price: Decimal, owner: Us
     Lanza ``UnsupportedUrlError`` (un ``ValueError``) si la URL no es de una tienda soportada.
     """
     store, canonical_url = normalize_product_url(url)
+    owned = select(Product).where(Product.user_id == owner.id, Product.url == canonical_url)
 
-    existing = session.scalar(select(Product).where(Product.user_id == owner.id, Product.url == canonical_url))
-    if existing:
+    def update_existing(existing: Product) -> UpsertResult:
         existing.is_active = True
         set_desired_price(existing, desired_price)
         session.commit()
         session.refresh(existing)
         return UpsertResult(product=existing, created=False)
+
+    existing = session.scalar(owned)
+    if existing:
+        return update_existing(existing)
 
     product = Product(
         user_id=owner.id,
@@ -64,7 +69,15 @@ def upsert_product(session: Session, url: str, desired_price: Decimal, owner: Us
         is_active=True,
     )
     session.add(product)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:
+        # Dos altas del mismo enlace a la vez (un doble clic): la otra ganó la carrera.
+        session.rollback()
+        existing = session.scalar(owned)
+        if existing is None:
+            raise
+        return update_existing(existing)
     session.refresh(product)
     return UpsertResult(product=product, created=True)
 

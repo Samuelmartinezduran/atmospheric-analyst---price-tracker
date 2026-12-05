@@ -87,3 +87,27 @@ def test_a_product_being_checked_is_skipped_by_the_other_process(pg_factory, pg_
     assert summary.checked_ok == 1
     assert summary.alerts_created == 1
     assert pg_session.get(Product, product_id).last_price == Decimal("90.00")
+
+
+def test_adding_the_same_link_twice_at_once_keeps_one_product(pg_factory, pg_session, pg_user, monkeypatch) -> None:
+    """Un doble clic en «Añadir»: la segunda petición choca con la restricción única. Antes, 500."""
+    from app.db.models import User
+
+    url = "https://www.amazon.es/dp/B0DTHV8THW"
+    original = pg_session.scalar
+    raced = []
+
+    def scalar_then_race(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if not raced:
+            raced.append(True)
+            with pg_factory() as other:
+                upsert_product(other, url, Decimal("90"), owner=other.get(User, pg_user.id))
+        return result
+
+    monkeypatch.setattr(pg_session, "scalar", scalar_then_race)
+    result = upsert_product(pg_session, url, Decimal("80"), owner=pg_user)
+
+    assert result.created is False
+    assert result.product.desired_price == Decimal("80.00")
+    assert pg_session.scalars(select(Product.id)).all() == [result.product.id]
