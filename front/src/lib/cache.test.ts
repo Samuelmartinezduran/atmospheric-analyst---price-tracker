@@ -71,3 +71,30 @@ describe('caché con peticiones en vuelo', () => {
     expect(getResource('k').data).toBe('guardado');
   });
 });
+
+describe('insignia de alertas al navegar', () => {
+  it('pide las alertas solo si tienen más de 15 s', async () => {
+    const {refreshAlertsIfStale, KEYS} = await import('./data');
+    const calls: string[] = [];
+    const fetchMock = async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return new Response('[]', {status: 200, headers: {'Content-Type': 'application/json'}});
+    };
+    const original = globalThis.fetch;
+    globalThis.fetch = fetchMock as typeof fetch;
+    try {
+      refreshAlertsIfStale();
+      await flush();
+      expect(calls).toEqual(['/api/alerts']);
+      const fresh = getResource(KEYS.alerts).updatedAt;
+      refreshAlertsIfStale(fresh + 5_000);
+      await flush();
+      expect(calls).toHaveLength(1);
+      refreshAlertsIfStale(fresh + 16_000);
+      await flush();
+      expect(calls).toHaveLength(2);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});

@@ -159,8 +159,9 @@ function Detail({id}: {id: number}) {
   const data = product.data;
 
   if (deleted) return <Topbar crumb={crumbFor()} title="Detalle" />;
+  // También con datos en caché: si lo han borrado (en otra pestaña), no se sigue enseñando.
+  if (isApiError(product.error, 404)) return <NotFound />;
   if (!data) {
-    if (isApiError(product.error, 404)) return <NotFound />;
     return (
       <>
         <Topbar crumb={crumbFor()} title="Detalle" />

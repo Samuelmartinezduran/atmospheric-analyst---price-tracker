@@ -5,11 +5,11 @@
  * mientras carga la isla. `Sidebar` es la isla: persiste entre páginas (`transition:persist`),
  * así que el menú, la insignia y los avisos no parpadean al navegar.
  */
-import {useEffect, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import type {User} from '../api/types';
 import {ALERTS_SEEN_EVENT, countNewAlerts, getAlertsSeenAt} from '../lib/alertsSeen';
 import {avatarGradient} from '../lib/avatar';
-import {useAlerts} from '../lib/data';
+import {refreshAlertsIfStale, useAlerts} from '../lib/data';
 import {navigate} from '../lib/nav';
 import {signOut, useSession} from '../lib/session';
 import {IconBell, IconClose, IconCog, IconGrid, IconLogout, IconMenu, IconPulse, IconSearch, IconShield} from './icons';
@@ -197,12 +197,16 @@ export default function Sidebar() {
   const seenAt = useSyncExternalStore(subscribeSeen, getAlertsSeenAt, () => 0);
   const [current, setCurrent] = useState<Section>(() => sectionFor(window.location.pathname));
   const [menuOpen, setMenuOpen] = useState(false);
+  const signedIn = useRef(false);
+  signedIn.current = Boolean(user);
 
-  // La isla persiste entre páginas: la sección activa se lee de la URL tras cada navegación.
+  // La isla persiste entre páginas: la sección activa se lee de la URL tras cada navegación,
+  // y la insignia de alertas se pone al día.
   useEffect(() => {
     const update = () => {
       setCurrent(sectionFor(window.location.pathname));
       setMenuOpen(false);
+      if (signedIn.current) refreshAlertsIfStale();
     };
     document.addEventListener('astro:page-load', update);
     return () => document.removeEventListener('astro:page-load', update);

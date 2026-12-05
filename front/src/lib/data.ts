@@ -3,7 +3,7 @@ import {listAlerts} from '../api/alerts';
 import {getSummary, listReadings} from '../api/overview';
 import {getHistory, getProduct, listProducts} from '../api/products';
 import type {Alert, HistoryPoint, Product, Reading, Summary} from '../api/types';
-import {getResource, invalidate, seed, useResource} from './cache';
+import {getResource, invalidate, revalidate, seed, useResource} from './cache';
 
 export const KEYS = {
   products: 'products',
@@ -23,8 +23,19 @@ export const useProducts = (enabled = true) =>
 export const useSummary = (enabled = true) =>
   useResource<Summary>(KEYS.summary, () => getSummary(), {enabled, freshFor: 5_000});
 
+const ALERTS_FRESH_FOR = 15_000;
+
 export const useAlerts = (enabled = true) =>
-  useResource<Alert[]>(KEYS.alerts, () => listAlerts(), {enabled, freshFor: 15_000});
+  useResource<Alert[]>(KEYS.alerts, () => listAlerts(), {enabled, freshFor: ALERTS_FRESH_FOR});
+
+/**
+ * La barra lateral no se vuelve a montar al navegar (`transition:persist`): tras cada página se
+ * piden las alertas si tienen más de 15 s, para que la insignia cuente las que ha creado el worker.
+ */
+export function refreshAlertsIfStale(now = Date.now()): void {
+  if (now - getResource(KEYS.alerts).updatedAt < ALERTS_FRESH_FOR) return;
+  revalidate(KEYS.alerts, () => listAlerts()).catch(() => undefined);
+}
 
 /** Un producto: `GET /api/products/{id}`, sembrado con la lista si ya se tenía (pinta al instante). */
 export function useProduct(id: number | null) {

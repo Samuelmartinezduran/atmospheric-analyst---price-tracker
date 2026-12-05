@@ -36,3 +36,16 @@ describe('tarjeta de producto', () => {
     expect(line.textContent).not.toMatch(/659,00/);
   });
 });
+
+describe('foto de producto', () => {
+  it('si una foto falla y el hueco pasa a otro producto, se intenta la nueva', async () => {
+    const {fireEvent} = await import('@testing-library/react');
+    const {ProductPhoto} = await import('./ProductPhoto');
+    const {container, rerender} = render(<ProductPhoto src="https://img.example/a.jpg" title="Uno" width={56} height={56} />);
+    fireEvent.error(container.querySelector('img')!);
+    expect(container.querySelector('img')).toBeNull(); // dibujo de respaldo
+
+    rerender(<ProductPhoto src="https://img.example/b.jpg" title="Dos" width={56} height={56} />);
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('https://img.example/b.jpg');
+  });
+});

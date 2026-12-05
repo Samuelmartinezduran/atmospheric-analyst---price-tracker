@@ -67,9 +67,11 @@ interface Props {
 }
 
 export function ProductPhoto({src, title, width, height, className, eager}: Props) {
-  const [failed, setFailed] = useState(false);
+  // Se recuerda QUÉ foto falló, no solo que falló: si el mismo hueco pasa a otro producto
+  // (la franja «Hoy»), la foto nueva se intenta en vez de quedarse con el dibujo.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const url = safeExternalUrl(src);
-  if (!url || failed) return <Art category={productCategory(title)} className={className} />;
+  if (!url || failedUrl === url) return <Art category={productCategory(title)} className={className} />;
   return (
     <img
       className={className}
@@ -80,7 +82,7 @@ export function ProductPhoto({src, title, width, height, className, eager}: Prop
       loading={eager ? 'eager' : 'lazy'}
       decoding="async"
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => setFailedUrl(url)}
     />
   );
 }
