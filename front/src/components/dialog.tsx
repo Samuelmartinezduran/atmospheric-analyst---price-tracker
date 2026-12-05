@@ -26,6 +26,10 @@ export function Dialog({open, onClose, title, description, children, footer, bus
   const descId = useId();
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  /** El cierre lo pidió el padre (open=false): no hay que avisarle otra vez. */
+  const closingFromProps = useRef(false);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -34,6 +38,7 @@ export function Dialog({open, onClose, title, description, children, footer, bus
       returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       dialog.showModal();
     } else if (!open && dialog.open) {
+      closingFromProps.current = true;
       dialog.close();
     }
   }, [open]);
@@ -46,6 +51,10 @@ export function Dialog({open, onClose, title, description, children, footer, bus
       if (!busyRef.current) onClose();
     };
     const onCloseEvent = () => {
+      // Si lo cerró el navegador por su cuenta (Chrome deja cerrar con una segunda Escape aunque
+      // se cancele la primera), el padre seguía con open=true y el diálogo ya no se reabría.
+      if (!closingFromProps.current) onCloseRef.current();
+      closingFromProps.current = false;
       const target = returnFocus.current;
       returnFocus.current = null;
       if (target?.isConnected) target.focus();
