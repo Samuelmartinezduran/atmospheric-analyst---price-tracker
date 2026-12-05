@@ -19,7 +19,7 @@ COPY precio/src ./src
 RUN cargo test --release --locked  && maturin build --release --locked -i python3.10 --out /wheels
 
 # --- 3. Backend con Chromium -------------------------------------------------
-FROM mcr.microsoft.com/playwright/python:v1.52.0-jammy AS backend
+FROM mcr.microsoft.com/playwright/python:v1.65.3-noble AS backend
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \

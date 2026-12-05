@@ -194,11 +194,21 @@ def test_insecure_configuration_refuses_to_start() -> None:
 
 
 def test_tokens_signed_with_an_empty_secret_are_rejected(session, make_user) -> None:
-    import jwt
+    import base64
+    import hashlib
+    import hmac
+    import json
 
     from app.services.auth_service import get_user_and_session_from_access_token
 
-    forged = jwt.encode({"sub": "1", "sid": "1", "typ": "access", "exp": 9999999999}, "", algorithm="HS256")
+    # Firmado a mano: PyJWT ya se niega a firmar con una clave vacía, pero un atacante no usa PyJWT.
+    def part(data: dict) -> bytes:
+        return base64.urlsafe_b64encode(json.dumps(data).encode()).rstrip(b"=")
+
+    claims = {"sub": "1", "sid": "1", "typ": "access", "iat": 0, "exp": 9999999999}
+    signing_input = part({"alg": "HS256", "typ": "JWT"}) + b"." + part(claims)
+    signature = base64.urlsafe_b64encode(hmac.new(b"", signing_input, hashlib.sha256).digest()).rstrip(b"=")
+    forged = (signing_input + b"." + signature).decode()
     with pytest.raises(ValueError):
         get_user_and_session_from_access_token(session, forged)
 
