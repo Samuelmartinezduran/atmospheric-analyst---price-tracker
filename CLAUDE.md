@@ -6,7 +6,7 @@ Guía para trabajar en este repositorio con Claude Code (o cualquier agente).
 
 Tracker de precios personal para **Amazon ES** y **PCComponentes**: guarda el historial, enseña si un precio es bueno y manda un email cuando baja del objetivo. Interfaz en español.
 
-Antes de cambiar la arquitectura, lee `docs/DECISIONES.md`: explica por qué es así (FastAPI y no Django, sin n8n, mismo origen, Rust solo en el parser). `docs/REVISION-2026-11.md` lista los fallos que se corrigieron; no los reintroduzcas. `docs/API.md` es el contrato entre el backend y el frontend.
+Antes de cambiar la arquitectura, lee `docs/DECISIONES.md`: explica por qué es así (FastAPI y no Django, sin n8n, mismo origen, Rust solo en el parser). `docs/REVISION-2026-11.md` y `docs/REPASO-2026-12.md` listan los fallos que se corrigieron; no los reintroduzcas. `docs/API.md` es el contrato entre el backend y el frontend.
 
 ## Estructura
 
@@ -21,7 +21,8 @@ backend/app/
   scrapers/             urls.py (allowlist/SSRF + URLs canónicas), prices.py (adaptador del crate),
                         base.py (BrowserSession compartido), amazon.py, pccomponentes.py
 backend/alembic/        migraciones (se aplican solas al arrancar, con bloqueo)
-backend/tests/          unit/ e integration/ (SQLite en memoria, sin navegador)
+backend/tests/          unit/ e integration/ (SQLite en memoria, sin navegador); postgres/ (bloqueos y
+                        concurrencia contra un Postgres real, solo con TEST_POSTGRES_URL)
 precio/                 crate de Rust: parser de precios + enlace PyO3
 front/                  Astro 7 (salida estática) + islas de React 19; diseño «Consola» (lenguaje del panel de Vercel)
   src/pages/            una página por ruta: /, /producto?id=, /lecturas, /alertas, /ajustes, /admin, cuenta y 404
@@ -45,6 +46,8 @@ docker build --target test -t atmospheric-analyst:test .
 docker run --rm atmospheric-analyst:test                      # pytest
 docker run --rm atmospheric-analyst:test ruff check app tests alembic
 docker run --rm atmospheric-analyst:test ruff format --check app tests alembic
+# Tests de Postgres: un Postgres VACÍO aparte (se borra entero) y su URL en TEST_POSTGRES_URL
+docker run --rm --network <red> -e TEST_POSTGRES_URL=postgresql+psycopg2://u:p@host:5432/tracker_test atmospheric-analyst:test
 
 # Frontend en caliente (con la API en Docker)
 cd front && npm install && npm run dev    # http://127.0.0.1:5173, proxy de /api a 127.0.0.1:8001
@@ -57,10 +60,12 @@ Nueva migración: `docker compose run --rm web alembic revision -m "descripcion"
 
 - **Precios:** cada scraper indica el formato (`PriceFormat.MACHINE` para JSON-LD y metaetiquetas, `PriceFormat.ES` para texto visible). Nunca adivinar. La lógica está en `precio/src/lib.rs`; si cambia, añade el caso a los tests de Rust **y** a `tests/unit/test_prices.py`.
 - **URLs:** todo lo que se abre con el navegador pasa antes por `normalize_product_url`. Nunca comprobar dominios con `"x" in url`.
-- **Alertas:** un error de lectura no toca `was_below_desired`; quedarse sin stock sí. Ver `services/price_check_service.py`.
+- **Alertas:** un error de lectura no toca `was_below_desired`; quedarse sin stock sí. Ver `services/price_check_service.py`. Cada alerta se reclama con su propio bloqueo antes de enviarla (`alert_service._claim`): nunca un `FOR UPDATE` sobre un lote con commits en medio.
+- **Concurrencia:** lo que dependa de bloqueos de Postgres se prueba en `tests/postgres/`, no en SQLite.
+- **Precio «actual»:** `last_price` se conserva cuando falla la lectura o no hay stock; en el frontend, solo es precio actual con `last_status === 'ok'`.
 - **Configuración:** una variable nueva va en `core/config.py` y en `.env.example`. No repetir valores por defecto en `docker-compose.yml`.
 - **Secretos:** nada de valores por defecto que funcionen fuera de `APP_ENV=dev`.
-- **Frontend:** nada de Tailwind, Recharts ni librerías de iconos; CSS propio con tokens en `src/styles/global.css` y SVG propios. Presupuesto: JS de `/` por debajo de 95 KB con gzip (hoy 92,3 KB; casi todo es react-dom). Un script en línea nuevo exige rehacer `npm run build` para que su hash entre en la CSP.
+- **Frontend:** nada de Tailwind, Recharts ni librerías de iconos; CSS propio con tokens en `src/styles/global.css` y SVG propios. Presupuesto: JS de `/` por debajo de 95 KB con gzip (en diciembre de 2026, 90,3 KB contando islas e imports estáticos con gzip -6; casi todo es react-dom). Un script en línea nuevo exige rehacer `npm run build` para que su hash entre en la CSP.
 - **Idioma:** identificadores en inglés; comentarios, docstrings, mensajes de error y toda la interfaz en español con tildes.
 
 ## Añadir una tienda

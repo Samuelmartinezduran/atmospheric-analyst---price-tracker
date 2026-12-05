@@ -6,8 +6,8 @@ Todo cuelga de `/api` en el mismo origen que el frontend (ver D3 en `DECISIONES.
 
 - Cuerpos en JSON. Importes como números con dos decimales (`1099.95`), siempre en EUR.
 - Fechas en ISO 8601 con zona horaria (UTC).
-- Errores: `{"detail": "mensaje en español"}`. Los errores de validación de FastAPI (422) traen `detail` como lista; el cliente debe mostrar un mensaje genérico en ese caso.
-- Sesión por cookies `httpOnly` (`access_token` 15 min, `refresh_token` 30 días). Si una petición devuelve 401, el cliente llama una vez a `POST /api/auth/refresh` y repite la petición.
+- Errores: `{"detail": "mensaje en español"}`. Los errores de validación de FastAPI (422) traen `detail` como lista; el cliente debe mostrar un mensaje genérico en ese caso. Un 500 nunca lleva detalles internos (SQL, tablas): el detalle va al log del servidor.
+- Sesión por cookies `httpOnly` (`access_token` 15 min, `refresh_token` 30 días). Si una petición devuelve 401, el cliente llama una vez a `POST /api/auth/refresh` y repite la petición. Cada renovación rota el `refresh_token` y la cookie `csrf_token`: si `/refresh` responde 401 pero la cookie `csrf_token` ha cambiado mientras tanto, otra pestaña acaba de renovar y basta con repetir la petición. Un 401 de `/refresh` no borra cookies (borrarlas cerraría la sesión de esa otra pestaña). Un fallo de red o un 5xx en `/refresh` no significa que la sesión haya caducado.
 - **CSRF:** en toda petición `POST`/`PATCH`/`PUT`/`DELETE` con sesión, enviar la cabecera `X-CSRF-Token` con el valor de la cookie `csrf_token` (legible desde JS).
 
 ## Autenticación — `/api/auth`
@@ -21,10 +21,10 @@ Todo cuelga de `/api` en el mismo origen que el frontend (ver D3 en `DECISIONES.
 | POST | `/refresh` | — | 200 `{user}` y cookies nuevas · 401 |
 | POST | `/logout` | — | 200 `{message}` |
 | GET | `/me` | — | 200 `User` · 401 |
-| POST | `/change-password` | `{current_password, new_password}` | 200 `{message}` · 400 si la actual no es correcta (nunca 401). Cierra las demás sesiones; la actual sigue con sus cookies. |
+| POST | `/change-password` | `{current_password, new_password}` | 200 `{message}` · 400 si la actual no es correcta (nunca 401) · 429 tras `AUTH_RECOVERY_MAX_ATTEMPTS` fallos de esa cuenta en la ventana (los cambios correctos no cuentan). Cierra las demás sesiones; la actual sigue con sus cookies. |
 | POST | `/forgot-password` | `{email}` | 200 `{message, debug_token}` (mensaje uniforme) · 429 |
 | POST | `/reset-password` | `{token, new_password}` | 200 `{message}` · 400 |
-| GET | `/sessions` | — | 200 `{sessions: Session[]}` (solo las no revocadas) |
+| GET | `/sessions` | — | 200 `{sessions: Session[]}` (solo las abiertas: ni revocadas ni caducadas) |
 | POST | `/sessions/revoke-others` | — | 200 `{message, revoked_count}` |
 
 `User`: `{id, email, is_email_verified, is_active, is_admin, created_at}`
@@ -76,7 +76,7 @@ Los emails llevan enlaces a `/verificar?token=…` y `/restablecer?token=…`.
 |---|---|---|---|
 | GET | `/api/products` | — | 200 `Product[]` (más recientes primero) |
 | GET | `/api/products/{id}` | — | 200 `Product` · 404 |
-| POST | `/api/products` | `{url, desired_price}` | 201 `Product` (nuevo; ya trae la primera comprobación) · 200 si ya existía (se actualiza el objetivo) · 400 URL no soportada |
+| POST | `/api/products` | `{url, desired_price}` | 201 `Product` (nuevo; ya trae la primera comprobación) · 200 si ya existía (se actualiza el objetivo; también si dos altas del mismo enlace llegan a la vez) · 400 URL no soportada |
 | PATCH | `/api/products/{id}` | `{desired_price?}` | 200 `Product` · 404 |
 | DELETE | `/api/products/{id}` | — | 204 (borra también su historial y sus alertas) · 404 |
 | GET | `/api/products/{id}/history` | — | 200 `HistoryPoint[]` (orden cronológico) |
@@ -123,7 +123,9 @@ Solo cuenta los productos activos del usuario. `next_check_at` es cuándo le toc
 
 `GET /api/readings?limit=20&product_id=12` → `Reading[]`, más recientes primero (`limit` de 1 a 200; `product_id` opcional, 404 si no es tuyo).
 
-`Reading`: `{id, product_id, product_title, store, price, previous_price, desired_price, status, error_message, checked_at}`. `previous_price` es el precio de la lectura correcta anterior de ese producto (para mostrar subidas y bajadas); `price` es `null` si la lectura falló o no había stock.
+`Reading`: `{id, product_id, product_title, store, price, previous_price, desired_price, status, error_message, checked_at}`. `previous_price` es el precio de la lectura correcta anterior de ese producto (para mostrar subidas y bajadas); `price` es `null` si la lectura falló o no había stock. Todo sale en una sola consulta, pidas 20 lecturas o 200.
+
+`Product.last_price` es el último precio **visto**: se conserva cuando una lectura falla o no hay stock. Para «precio actual», compruébalo junto a `last_status === "ok"`; `previous_price` es el anterior a `last_price`, no el último visto.
 
 ## Salud
 

@@ -59,7 +59,7 @@ Registro de las decisiones tomadas al rehacer el proyecto (noviembre de 2026). C
 
 **Qué cambia:**
 - De cuatro servicios a tres; de ~50 variables de entorno triplicadas (compose + config.py + 4 ejemplos) a un único `.env.example`. Compose solo lee `.env`.
-- Imágenes con versión fijada (`postgres:16.x`, Playwright `v1.52.0`).
+- Imágenes con versión fijada (`postgres:16.x`, Playwright `v1.52.0`; desde diciembre de 2026, `postgres:16.16` y Playwright `v1.65.3-noble`, ver D14).
 - Postgres solo se publica en `127.0.0.1`, no en toda la red local.
 - Si `APP_ENV` no es `dev` y hay secretos por defecto, la aplicación **se niega a arrancar**.
 
@@ -147,3 +147,23 @@ Tras cargar la página también se comprueba que el host final (después de redi
 - Se añaden las pantallas que faltaban: recuperar contraseña y abrir los enlaces de verificación y recuperación de los emails.
 - Toda la interfaz en español, con tildes.
 - `tsc` sin errores, `npm audit` sin vulnerabilidades altas ni críticas.
+
+---
+
+## D13. Los bloqueos y la concurrencia se prueban contra un Postgres de verdad (diciembre de 2026)
+
+**Decisión:** además de los tests con SQLite en memoria, hay una batería en `backend/tests/postgres/` que se ejecuta contra un Postgres real cuando existe `TEST_POSTGRES_URL`. El esquema se crea con las migraciones (no con `create_all`), así que también se prueban. La CI levanta un Postgres de servicio.
+
+**Por qué:** lo que impide alertas y comprobaciones duplicadas (bloqueos consultivos, `FOR UPDATE SKIP LOCKED`) no existe en SQLite, así que los tests no lo veían. En el repaso de diciembre, el primer test de esta batería reprodujo un fallo real: dos procesos enviando alertas a la vez mandaban el mismo aviso dos veces.
+
+**Descartado:** pasar todos los tests a Postgres (más lentos y exigen Docker para cualquier cambio) y testcontainers (otra dependencia para algo que la CI ya da con `services:`).
+
+---
+
+## D14. Imagen base: Playwright sobre Ubuntu Noble con Python 3.12 (diciembre de 2026)
+
+**Decisión:** la imagen pasa de `playwright/python:v1.52.0-jammy` (Python 3.10) a `v1.65.3-noble` (Python 3.12). Lo demás de D4 sigue igual: versiones fijadas y una sola imagen para `web` y `worker`.
+
+**Por qué:** Python 3.10 se quedó sin soporte en octubre de 2026, y algunas correcciones de seguridad (dnspython, por ejemplo) ya no se publican para él. Además, Chromium es lo que abre páginas de terceros: no conviene que tenga año y medio. El crate de Rust se compila con `abi3-py310`, así que la misma wheel sirve para 3.12.
+
+**Cómo se mantiene:** `pip-audit` dentro de la imagen de tests, `cargo audit` en el crate y `npm audit` en el frontend. En el repaso de diciembre quedaron los tres limpios. Al subir Playwright hay que subir a la vez el paquete de Python y la etiqueta de la imagen.
