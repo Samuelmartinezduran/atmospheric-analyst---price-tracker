@@ -22,6 +22,13 @@ class BlockedError(ScraperError):
     """La tienda ha detectado el navegador automático y no enseña el producto."""
 
 
+class ForeignRedirectError(ScraperError):
+    """La página quiso llevar al navegador fuera de la tienda. No se reintenta: no se arregla solo."""
+
+
+FOREIGN_REDIRECT_MESSAGE = "La página redirigió fuera de la tienda; no se procesa."
+
+
 @dataclass
 class ScrapeResult:
     title: str | None
@@ -50,6 +57,10 @@ class BrowserSession:
 
         self._playwright_cm = sync_playwright()
         self._playwright = self._playwright_cm.__enter__()
+        self._browser = self._launch()
+        return self
+
+    def _launch(self):
         launch_kwargs: dict = {
             "headless": True,
             "args": ["--disable-blink-features=AutomationControlled", "--disable-dev-shm-usage"],
@@ -57,8 +68,17 @@ class BrowserSession:
         proxy = self._proxy_settings()
         if proxy:
             launch_kwargs["proxy"] = proxy
-        self._browser = self._playwright.chromium.launch(**launch_kwargs)
-        return self
+        return self._playwright.chromium.launch(**launch_kwargs)
+
+    def _ensure_browser(self) -> None:
+        """Si Chromium se ha cerrado (falta de memoria, un cuelgue), se abre otro.
+
+        Antes, un navegador caído hacía fallar todos los productos que quedaban en la ronda.
+        """
+        if self._browser is not None and self._browser.is_connected():
+            return
+        logger.warning("El navegador se ha cerrado; abro otro para seguir con la ronda.")
+        self._browser = self._launch()
 
     def __exit__(self, *exc_info) -> None:
         try:
@@ -82,41 +102,49 @@ class BrowserSession:
     def fetch_html(self, url: str) -> str:
         from playwright.sync_api import Error as PlaywrightError
 
-        if self._browser is None:
+        if self._playwright is None:
             raise RuntimeError("BrowserSession debe usarse dentro de un bloque with.")
 
         max_attempts = max(1, self.settings.scraper_max_retries + 1)
         last_error: Exception | None = None
         for attempt in range(1, max_attempts + 1):
-            context = self._browser.new_context(
-                user_agent=self.settings.scraper_user_agent,
-                locale="es-ES",
-                timezone_id=self.settings.timezone,
-                viewport={"width": 1366, "height": 768},
-                extra_http_headers={"Accept-Language": self.settings.scraper_accept_language},
-            )
+            context = None
             try:
+                self._ensure_browser()
+                context = self._browser.new_context(
+                    user_agent=self.settings.scraper_user_agent,
+                    locale="es-ES",
+                    timezone_id=self.settings.timezone,
+                    viewport={"width": 1366, "height": 768},
+                    extra_http_headers={"Accept-Language": self.settings.scraper_accept_language},
+                )
                 page = context.new_page()
                 # Cualquier navegación (redirecciones incluidas) a un host que no sea de la tienda
                 # se corta ANTES de hacer la petición; comprobar solo la URL final llega tarde.
                 page.route("**/*", _block_foreign_navigation)
                 page.goto(url, wait_until="domcontentloaded", timeout=self.settings.scraper_timeout_ms)
                 if not is_allowed_final_url(page.url):
-                    # No se reintenta: una redirección fuera de la tienda no se arregla sola.
-                    raise ScraperError("La página redirigió fuera de la tienda; no se procesa.")
+                    raise ForeignRedirectError(FOREIGN_REDIRECT_MESSAGE)
                 page.wait_for_timeout(1200)
                 html = page.content()
                 if not html or len(html.strip()) < 200:
                     raise ScraperError("La tienda devolvió una página vacía o incompleta.")
                 return html
+            except ForeignRedirectError:
+                raise
             except ScraperError as exc:
-                if "redirigió fuera" in str(exc):
-                    raise
                 last_error = exc
             except PlaywrightError as exc:
+                if "ERR_BLOCKED_BY_CLIENT" in str(exc):
+                    # La ruta cortó una redirección a otro host (_block_foreign_navigation).
+                    raise ForeignRedirectError(FOREIGN_REDIRECT_MESSAGE) from exc
                 last_error = exc
             finally:
-                context.close()
+                if context is not None:
+                    try:
+                        context.close()
+                    except PlaywrightError:
+                        pass  # el navegador ya no está; el siguiente intento abre otro
             if attempt < max_attempts:
                 logger.info("Reintentando %s (intento %s de %s): %s", url, attempt + 1, max_attempts, last_error)
                 time.sleep(1.5 * attempt)
