@@ -9,6 +9,7 @@ import {
   nearestIndex,
   niceStep,
   priceAxis,
+  priceAxisLabel,
   readingTimes,
   splitAtGaps,
   timeTicks,
@@ -69,6 +70,22 @@ describe('niceStep y priceAxis', () => {
     expect(axis.ticks[axis.ticks.length - 1]).toBe(axis.domain[1]);
     const steps = axis.ticks.slice(1).map((tick, i) => tick - axis.ticks[i]);
     expect(new Set(steps).size).toBe(1);
+  });
+
+  it('con precios casi iguales no repite marcas ni baja del céntimo', () => {
+    const axis = priceAxis([19.99, 19.99, 20]);
+    expect(new Set(axis.ticks).size).toBe(axis.ticks.length);
+    const labels = axis.ticks.map((tick) => priceAxisLabel(tick, axis.ticks[1] - axis.ticks[0]));
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  it('las etiquetas llevan decimales si el paso no es entero', () => {
+    const axis = priceAxis([600, 605, 609]);
+    const step = axis.ticks[1] - axis.ticks[0];
+    expect(step).toBe(2.5);
+    const labels = axis.ticks.map((tick) => priceAxisLabel(tick, step).replace(/\s/g, ' '));
+    expect(labels).toEqual(['600 €', '602,5 €', '605 €', '607,5 €', '610 €']);
+    expect(priceAxisLabel(1100, 100).replace(/\s/g, ' ')).toBe('1100 €');
   });
 
   it('si todos los valores son iguales abre un margen', () => {

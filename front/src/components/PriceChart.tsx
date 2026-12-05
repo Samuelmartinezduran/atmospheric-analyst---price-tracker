@@ -12,6 +12,7 @@ import {
   linePath,
   nearestIndex,
   priceAxis,
+  priceAxisLabel,
   readingTimes,
   splitAtGaps,
   timeTicks,
@@ -22,8 +23,6 @@ import {formatDate, formatDateTime, formatPrice, formatShortDate} from '../lib/f
 const M = {top: 18, right: 16, bottom: 30, left: 70};
 const DAY = 86_400_000;
 
-const axisFormatter = new Intl.NumberFormat('es-ES', {maximumFractionDigits: 0});
-const axisFormatterDec = new Intl.NumberFormat('es-ES', {maximumFractionDigits: 2});
 
 function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null);
@@ -71,7 +70,7 @@ export function PriceChart({history, target}: {history: HistoryPoint[]; target: 
       ? [points[0].time]
       : timeTicks(t0, t1, Math.max(3, Math.floor(plotW / 80)));
   const step = axis.ticks.length > 1 ? axis.ticks[1] - axis.ticks[0] : 1;
-  const yLabel = (value: number) => `${(step < 1 ? axisFormatterDec : axisFormatter).format(value)} €`;
+  const yLabel = (value: number) => priceAxisLabel(value, step);
   const ty = y(target);
   const targetVisible = ty >= M.top - 1 && ty <= M.top + plotH + 1;
   // La etiqueta del objetivo va encima de la línea, salvo si no cabe (objetivo en el borde superior).

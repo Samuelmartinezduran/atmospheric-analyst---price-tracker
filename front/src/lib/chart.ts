@@ -84,12 +84,25 @@ export function priceAxis(values: number[], count = 4): PriceAxis {
     lo -= pad;
     hi += pad;
   }
-  const step = niceStep(hi - lo, count);
+  // Nunca por debajo del céntimo: con precios casi iguales (19,99 y 20) salían marcas repetidas.
+  const step = Math.max(niceStep(hi - lo, count), 0.01);
   const start = Math.floor(lo / step) * step;
   const end = Math.ceil(hi / step) * step;
   const ticks: number[] = [];
   for (let v = start; v <= end + step / 2; v += step) ticks.push(Math.round(v * 100) / 100);
   return {domain: [start, end], ticks};
+}
+
+const axisWhole = new Intl.NumberFormat('es-ES', {maximumFractionDigits: 0});
+const axisCents = new Intl.NumberFormat('es-ES', {minimumFractionDigits: 0, maximumFractionDigits: 2});
+
+/**
+ * Etiqueta de una marca del eje de precios. Con decimales siempre que el paso no sea entero: con
+ * un paso de 2,5, «602,5 €» salía como «603 €».
+ */
+export function priceAxisLabel(value: number, step: number): string {
+  const wholeStep = Math.abs(step - Math.round(step)) < 1e-9;
+  return `${(wholeStep ? axisWhole : axisCents).format(value)} €`;
 }
 
 const TIME_STEPS: {months?: number; days?: number}[] = [
