@@ -176,7 +176,13 @@ export function EditTargetDialog({product, open, onClose}: {product: Product; op
           value={price}
           onChange={(event) => setPrice(event.target.value)}
           trailing="€"
-          hint={product.last_price !== null ? `Precio actual: ${formatPrice(product.last_price)}` : undefined}
+          hint={
+            product.last_price === null
+              ? undefined
+              : product.last_status === 'ok'
+                ? `Precio actual: ${formatPrice(product.last_price)}`
+                : `Último precio visto: ${formatPrice(product.last_price)}`
+          }
         />
         <div className="form-actions">
           <button type="button" className="btn sec" onClick={onClose} disabled={busy}>

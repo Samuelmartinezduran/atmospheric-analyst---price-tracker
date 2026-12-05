@@ -22,8 +22,9 @@ const AVERAGE_BAND = 0.03;
  * ¿Es buen precio? Compara el precio actual con el mínimo histórico y con la media
  * de los últimos 30 días. No predice nada: solo sitúa el precio en su propio historial.
  */
-export function getPriceVerdict(product: Pick<Product, 'last_price' | 'stats'>): PriceVerdict {
-  const current = product.last_price;
+export function getPriceVerdict(product: Pick<Product, 'last_price' | 'last_status' | 'stats'>): PriceVerdict {
+  // Sin stock o con la última lectura fallida, `last_price` es un precio de antes: no se valora.
+  const current = product.last_status === 'ok' ? product.last_price : null;
   const lowest = product.stats?.lowest_price ?? null;
   const average = product.stats?.avg_price_30d ?? null;
   const checks = product.stats?.checks_count ?? 0;

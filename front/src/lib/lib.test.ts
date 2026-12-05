@@ -47,8 +47,9 @@ describe('formatPrice', () => {
   });
 });
 
-const base: Pick<Product, 'last_price' | 'stats'> = {
+const base: Pick<Product, 'last_price' | 'last_status' | 'stats'> = {
   last_price: 650,
+  last_status: 'ok',
   stats: {lowest_price: 629, lowest_price_at: '2026-04-01T17:10:04Z', highest_price: 699, avg_price_30d: 655, checks_count: 41},
 };
 
@@ -59,7 +60,7 @@ describe('getPriceVerdict', () => {
 
   it('bueno si está claramente por debajo de la media', () => {
     const stats = {...base.stats!, lowest_price: 500, avg_price_30d: 700};
-    expect(getPriceVerdict({last_price: 650, stats}).kind).toBe('good');
+    expect(getPriceVerdict({...base, last_price: 650, stats}).kind).toBe('good');
   });
 
   it('normal cerca de la media', () => {
@@ -72,8 +73,18 @@ describe('getPriceVerdict', () => {
 
   it('sin datos suficientes', () => {
     expect(getPriceVerdict({...base, stats: {...base.stats!, checks_count: 1}}).kind).toBe('unknown');
-    expect(getPriceVerdict({last_price: 10, stats: null}).kind).toBe('unknown');
+    expect(getPriceVerdict({...base, last_price: 10, stats: null}).kind).toBe('unknown');
     expect(getPriceVerdict({...base, last_price: null}).kind).toBe('unknown');
+  });
+
+  it('no valora un precio de antes si ahora no hay stock o la lectura falló', () => {
+    // El backend conserva last_price; antes salía «Está en su mínimo histórico» en un producto agotado.
+    for (const last_status of ['unavailable', 'error'] as const) {
+      const verdict = getPriceVerdict({...base, last_price: 629, last_status});
+      expect(verdict.kind).toBe('unknown');
+      expect(verdict.vsLowest).toBeNull();
+      expect(verdict.vsAverage).toBeNull();
+    }
   });
 });
 

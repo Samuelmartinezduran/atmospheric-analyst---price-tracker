@@ -157,7 +157,8 @@ export function ProductCard({product, checking, onCheck}: CardProps) {
           </div>
           <p className="target-line">
             Objetivo <b>{formatPrice(product.desired_price)}</b>
-            {!hasPrice && product.previous_price !== null && <> · último precio {formatPrice(product.previous_price)}</>}
+            {/* last_price se conserva cuando no hay stock o falla la lectura: es el último visto. */}
+            {!hasPrice && product.last_price !== null && <> · último precio {formatPrice(product.last_price)}</>}
           </p>
         </div>
         <RangeMeter product={product} />
