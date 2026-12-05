@@ -114,3 +114,32 @@ def test_summary_counts_alerts_and_expected_checks(client, fake_prices) -> None:
     data = client.get("/api/summary").json()
     assert data["alerts"] == {"pending": 1, "sent": 0, "failed": 0}
     assert data["expected_checks_24h"] == 4  # 1 producto × (24 h / 6 h)
+
+
+def test_readings_cost_the_same_queries_with_many_rows(client, fake_prices, session_factory) -> None:
+    """Antes, cada lectura pedía su precio anterior aparte: la ficha (200 lecturas) eran 201 consultas."""
+    from sqlalchemy import event
+
+    sign_up(client)
+    a = add(client, fake_prices, "https://www.amazon.es/dp/B000000001", 100, ok("120"), out_of_stock(), ok("95"))
+    b = add(client, fake_prices, "https://www.amazon.es/dp/B000000002", 100, ok("50"), ok("55"))
+    for product_id in (a, a, b):
+        client.post(f"/api/products/{product_id}/check", headers=csrf(client))
+
+    engine = session_factory.kw["bind"]
+    statements = []
+    listener = lambda *args: statements.append(args[2])  # noqa: E731
+    event.listen(engine, "before_cursor_execute", listener)
+    try:
+        readings = client.get("/api/readings?limit=200").json()
+    finally:
+        event.remove(engine, "before_cursor_execute", listener)
+
+    # Sesión (2) + lecturas (1). Sin consultas por fila.
+    assert len(statements) <= 3, statements
+    by_product = {}
+    for reading in readings:
+        by_product.setdefault(reading["product_id"], []).append((reading["price"], reading["previous_price"]))
+    # Más recientes primero; la lectura sin stock no tiene precio pero sí el anterior correcto.
+    assert by_product[a] == [(95.0, 120.0), (None, 120.0), (120.0, None)]
+    assert by_product[b] == [(55.0, 50.0), (50.0, None)]

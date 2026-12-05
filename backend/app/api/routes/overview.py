@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import func, select
+from sqlalchemy.orm import aliased
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.config import get_settings
@@ -84,8 +85,24 @@ def readings(
     product_id: int | None = None,
 ) -> list[ReadingResponse]:
     """Lecturas más recientes primero, con el precio correcto anterior de ese producto para ver el cambio."""
+    # El precio anterior va en la misma consulta (subconsulta correlacionada sobre el índice
+    # product_id + checked_at). Antes era una consulta por fila: 201 para la ficha de un producto.
+    earlier = aliased(PriceHistory)
+    previous_price = (
+        select(earlier.price)
+        .where(
+            earlier.product_id == PriceHistory.product_id,
+            earlier.price.isnot(None),
+            (earlier.checked_at < PriceHistory.checked_at)
+            | ((earlier.checked_at == PriceHistory.checked_at) & (earlier.id < PriceHistory.id)),
+        )
+        .order_by(earlier.checked_at.desc(), earlier.id.desc())
+        .limit(1)
+        .correlate(PriceHistory)
+        .scalar_subquery()
+    )
     query = (
-        select(PriceHistory, Product)
+        select(PriceHistory, Product, previous_price)
         .join(Product, Product.id == PriceHistory.product_id)
         .where(PriceHistory.user_id == user.id)
     )
@@ -96,18 +113,7 @@ def readings(
     rows = db.execute(query.order_by(PriceHistory.checked_at.desc(), PriceHistory.id.desc()).limit(limit)).all()
 
     result = []
-    for point, product in rows:
-        previous = db.scalar(
-            select(PriceHistory.price)
-            .where(
-                PriceHistory.product_id == point.product_id,
-                PriceHistory.price.isnot(None),
-                (PriceHistory.checked_at < point.checked_at)
-                | ((PriceHistory.checked_at == point.checked_at) & (PriceHistory.id < point.id)),
-            )
-            .order_by(PriceHistory.checked_at.desc(), PriceHistory.id.desc())
-            .limit(1)
-        )
+    for point, product, previous in rows:
         result.append(
             ReadingResponse(
                 id=point.id,
