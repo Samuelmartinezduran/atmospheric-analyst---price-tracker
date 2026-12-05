@@ -36,6 +36,23 @@ def retry_delay(attempts: int) -> timedelta:
     return min(BASE_RETRY_DELAY * (2 ** max(0, attempts - 1)), timedelta(hours=6))
 
 
+def _due(now: datetime):
+    return (Alert.status == "pending", or_(Alert.next_attempt_at.is_(None), Alert.next_attempt_at <= now))
+
+
+def _claim(session: Session, alert_id: int, now: datetime) -> Alert | None:
+    """Bloquea UNA alerta hasta el commit de su envío; ``None`` si otro proceso la tiene o ya no toca.
+
+    Antes se bloqueaban todas las del lote con un solo ``SELECT ... FOR UPDATE``, pero el
+    primer commit soltaba también las demás y otro proceso (el worker y un ``--once`` a mano)
+    podía enviar las mismas: salían correos repetidos.
+    """
+    query = select(Alert).where(Alert.id == alert_id, *_due(now))
+    if session.get_bind().dialect.name == "postgresql":
+        query = query.with_for_update(skip_locked=True)
+    return session.scalar(query)
+
+
 def deliver_pending_alerts(session: Session, now: datetime | None = None, limit: int = 20) -> AlertDeliverySummary:
     settings = get_settings()
     summary = AlertDeliverySummary()
@@ -43,17 +60,18 @@ def deliver_pending_alerts(session: Session, now: datetime | None = None, limit:
         return summary
 
     now = now or _now()
-    query = (
-        select(Alert)
-        .where(Alert.status == "pending", or_(Alert.next_attempt_at.is_(None), Alert.next_attempt_at <= now))
-        .order_by(Alert.triggered_at.asc(), Alert.id.asc())
-        .limit(limit)
+    candidates = list(
+        session.scalars(
+            select(Alert.id).where(*_due(now)).order_by(Alert.triggered_at.asc(), Alert.id.asc()).limit(limit)
+        ).all()
     )
-    if session.get_bind().dialect.name == "postgresql":
-        query = query.with_for_update(skip_locked=True)
-    alerts = list(session.scalars(query).all())
+    session.rollback()
 
-    for alert in alerts:
+    for alert_id in candidates:
+        alert = _claim(session, alert_id, now)
+        if alert is None:
+            session.rollback()
+            continue
         triggered_at = (
             alert.triggered_at if alert.triggered_at.tzinfo else alert.triggered_at.replace(tzinfo=timezone.utc)
         )
